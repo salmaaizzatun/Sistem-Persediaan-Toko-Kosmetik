@@ -20,7 +20,7 @@
 
 ## 📌 Tentang Proyek
 
-GlowStock merupakan sistem informasi pengelolaan persediaan barang untuk toko kosmetik. Aplikasi ini dirancang agar proses pencatatan stok, pembelian dari supplier, hingga penjualan ke pelanggan menjadi lebih cepat, rapi, dan akurat. Dengan fitur dashboard, transaksi, laporan, serta validasi stok, sistem ini membantu pengelola toko dalam mengambil keputusan operasional secara lebih efektif.
+GlowStock merupakan **Sistem Informasi Akuntansi (SIA)** untuk toko kosmetik yang mengintegrasikan pengelolaan persediaan dengan pencatatan transaksi pembelian dan penjualan. Selain memantau stok, aplikasi mencatat transaksi masuk (`MASUK`), transaksi keluar (`KELUAR`), dan retur, kemudian menyajikan siklus laporan keuangan berupa laporan laba rugi. Informasi tersebut membantu pemilik toko memantau nilai transaksi dan mengambil keputusan operasional secara lebih terukur.
 
 ## 🚀 Demo Sistem
 
@@ -91,6 +91,7 @@ erDiagram
 - **`produk`** — kode, nama, kategori, harga beli/jual, jumlah stok, stok minimum, dan satuan produk.
 - **`transaksi`** — nomor, tanggal, tipe (`MASUK` atau `KELUAR`), pemasok opsional, nama dan telepon pelanggan, metode pembayaran, jumlah bayar, kembalian, keterangan, dan total transaksi.
 - **`detail_transaksi`** — daftar produk per transaksi, termasuk jumlah dan harga saat transaksi. `subtotal` dihitung otomatis dari jumlah × harga.
+- **`pengeluaran` (opsional/legacy)** — tersedia pada skrip database untuk pencatatan biaya terpisah. Laporan laba rugi otomatis saat ini menghitung pengeluaran dari transaksi `MASUK` dan tidak menggunakan tabel ini sebagai sumber perhitungan.
 
 ## ✨ Fitur Utama
 
@@ -105,6 +106,11 @@ erDiagram
 - 🧩 **Tabel transaksi informatif** — kolom No, Nomor Transaksi, Tanggal, Tipe, Pihak, Metode, Status, Total, dan Aksi; aksi tersedia sebagai ikon Cetak, Edit, dan Hapus.
 - 🚦 **Pantau stok menipis** — lihat produk yang perlu segera diperhatikan berdasarkan stok minimum.
 - 📊 **Laporan persediaan** — tinjau transaksi dan nilai persediaan produk.
+- 💹 **Laporan laba rugi otomatis** — pemasukan berasal dari transaksi `KELUAR`; HPP/pengeluaran pembelian dihitung dari transaksi `MASUK`; retur penjualan dikurangkan dari pemasukan. Laba kotor dihitung dari pemasukan bersih setelah retur dikurangi pengeluaran pembelian.
+- 🗓️ **Filter periode laporan** — pilih Bulan Ini, Bulan Lalu, Triwulan, Tahun, Bulan/Tahun Spesifik, atau Custom Range.
+- 📈 **Grafik pendapatan vs pengeluaran** — grafik Chart.js mengikuti periode laporan yang dipilih dan merangkum transaksi per hari atau per bulan.
+- 🖨️ **Cetak Laporan PDF Profesional** — laporan siap cetak dengan layout formal A4, font Times New Roman, rincian pelanggan/supplier dan retur, serta ringkasan pemasukan bersih, pengeluaran, dan laba kotor.
+- ↩️ **Kasir Retur** — catat pengembalian barang berdasarkan transaksi asal, dengan validasi batas waktu retur maksimal 3 hari.
 - 🛡️ **Validasi stok** — transaksi barang keluar ditolak jika jumlah yang diminta melebihi stok tersedia.
 - ✨ **Animasi antarmuka** — efek fade/slide, hover, dan ikon produk yang mengambang di hero.
 
@@ -146,12 +152,15 @@ Pembuatan transaksi dilakukan oleh fungsi database `proses_transaksi`; validasi,
 4. Periksa URL project dan publishable key pada [`backend/supabase.js`](backend/supabase.js), lalu sesuaikan dengan project Supabase Anda.
 5. Buka [`frontend/index.html`](frontend/index.html) di browser. Aplikasi memerlukan koneksi internet untuk mengakses Supabase.
 
-## 🆕 Cara Pakai Fitur Baru
+## 🧭 Panduan Penggunaan
 
 - 🌙 **Ganti tema:** tekan tombol bulan/matahari di topbar. Tema pilihan tersimpan otomatis di browser.
-- 📊 **Lihat grafik:** buka Dashboard untuk membandingkan total stok dan jumlah produk pada tiap kategori. Grafik dimuat dari CDN Chart.js.
+- 📊 **Lihat grafik Dashboard:** buka Dashboard untuk membandingkan total stok dan jumlah produk pada tiap kategori.
 - 🛒 **Catat transaksi:** pilih kategori Supplier (`MASUK`) atau Pelanggan (`KELUAR`). Pilih metode pembayaran; pada transaksi pelanggan, isi nama pelanggan dan jumlah bayar untuk menghitung kembalian. Jumlah bayar supplier bersifat opsional.
 - 🧾 **Kelola transaksi:** gunakan ikon cetak, edit, atau hapus pada kolom Aksi. Struk dicetak pada ukuran thermal 80mm; pilih ukuran kertas yang sesuai di dialog printer.
+- 💹 **Lihat laba rugi:** buka halaman **Laporan**, pilih Bulan Ini, Bulan Lalu, Triwulan, Tahun, Bulan/Tahun Spesifik, atau **Custom** dengan tanggal mulai dan akhir, lalu tekan **Terapkan**. Pemasukan berasal dari transaksi `KELUAR`, HPP/pengeluaran pembelian dari transaksi `MASUK`, dan retur penjualan dalam rentang tersebut mengurangi pemasukan. Grafik pendapatan vs pengeluaran akan menyesuaikan periode yang diterapkan.
+- 🖨️ **Cetak laba rugi:** tekan **Cetak Laporan** untuk membuka tampilan cetak sesuai periode terpilih. Hasilnya berupa PDF profesional yang siap diarsipkan, dengan rincian pelanggan atau supplier, retur, total, dan laba kotor. Pilih **Save as PDF** pada dialog cetak browser.
+- ↩️ **Catat retur:** buka menu **Retur**, pilih transaksi asal dan barang yang dikembalikan, lalu simpan retur dalam batas waktu maksimal 3 hari sejak transaksi.
 
 > 🔐 **Catatan keamanan:** SQL saat ini menggunakan kebijakan RLS demo yang mengizinkan akses luas tanpa login. Konfigurasi ini cocok untuk uji coba, bukan untuk data toko sungguhan. Sebelum penggunaan produksi, tambahkan autentikasi dan kebijakan RLS sesuai pengguna. Jangan pernah menaruh `service_role` key di frontend.
 
@@ -178,9 +187,9 @@ Pembuatan transaksi dilakukan oleh fungsi database `proses_transaksi`; validasi,
 ## 🧰 Teknologi
 
 - **HTML5** — struktur halaman aplikasi.
-- **CSS3** — layout dan tampilan responsif.
+- **CSS3** — layout responsif dan aturan `@media print` untuk tata letak laporan PDF.
 - **JavaScript** — interaksi antarmuka dan komunikasi dengan database.
-- **Chart.js** — grafik garis tren stok per kategori dan doughnut kategori produk.
+- **Chart.js** — grafik Dashboard dan grafik pendapatan vs pengeluaran pada laporan laba rugi.
 - **localStorage** — menyimpan pilihan tema pengguna pada browser.
 - **Supabase** — layanan API, koneksi client, dan Row Level Security.
 - **PostgreSQL / PL/pgSQL** — penyimpanan relasional, view, serta fungsi pemrosesan transaksi.
