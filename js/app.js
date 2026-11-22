@@ -9,6 +9,8 @@ let products = [];
 let suppliers = [];
 let chartTrenStok;
 let chartKategori;
+let chartLabaRugi;
+let reportRequestId = 0;
 
 
 // =====================================================
@@ -39,6 +41,10 @@ document.addEventListener("DOMContentLoaded", () => {
     initSupplierEvents();
 
     initTransactionEvents();
+
+    initReturEvents();
+
+    initReportEvents();
 
     initSearch();
 
@@ -110,7 +116,7 @@ function updateChartTheme() {
     const textColor = isDark ? "#e8f0e9" : "#77747a";
     const gridColor = isDark ? "#3a3f3a" : "rgba(48, 63, 54, 0.12)";
 
-    [chartTrenStok, chartKategori].forEach(chart => {
+    [chartTrenStok, chartKategori, chartLabaRugi].forEach(chart => {
         if (!chart) return;
 
         chart.options.color = textColor;
@@ -217,6 +223,8 @@ function initNavigation() {
 
                 transaksi: "Transaksi Persediaan",
 
+                retur: "Kasir Retur",
+
                 laporan: "Laporan Persediaan"
 
             };
@@ -249,6 +257,12 @@ function initNavigation() {
             if (page === "transaksi") {
 
                 loadTransactions();
+
+            }
+
+            if (page === "retur") {
+
+                loadReturForm();
 
             }
 
@@ -3095,7 +3109,145 @@ async function loadRecentTransactions() {
 // REPORT
 // =====================================================
 
-async function loadReport() {
+function initReportEvents() {
+    const filterForm = document.getElementById("filter-laporan-form");
+    const periodSelect = document.getElementById("filter-periode");
+    const now = new Date();
+    const currentMonth = String(now.getMonth() + 1).padStart(2, "0");
+    const currentDate = formatDateInput(now);
+    const firstOfMonth = `${now.getFullYear()}-${currentMonth}-01`;
+
+    document.getElementById("filter-bulan").value = `${now.getFullYear()}-${currentMonth}`;
+    document.getElementById("filter-tahun").value = now.getFullYear();
+    document.getElementById("filter-tanggal-mulai").value = firstOfMonth;
+    document.getElementById("filter-tanggal-akhir").value = currentDate;
+
+    periodSelect.addEventListener("change", event => {
+        updateReportFilterControls();
+        handleFilterLaporan(event);
+    });
+    filterForm.addEventListener("submit", handleFilterLaporan);
+    document.getElementById("btn-cetak-laporan").addEventListener("click", handlePrintLaporan);
+    [
+        "filter-bulan",
+        "filter-tahun",
+        "filter-tanggal-mulai",
+        "filter-tanggal-akhir"
+    ].forEach(id => {
+        document.getElementById(id).addEventListener("change", handleFilterLaporan);
+    });
+    updateReportFilterControls();
+}
+
+function updateReportFilterControls() {
+    const period = document.getElementById("filter-periode").value;
+    document.getElementById("filter-bulan-wrap").classList.toggle("hidden", period !== "bulan-spesifik");
+    document.getElementById("filter-tahun-wrap").classList.toggle(
+        "hidden",
+        period !== "tahun-spesifik" && period !== "triwulan-ini" && period !== "tahun-ini"
+    );
+    document.getElementById("filter-custom-wrap").classList.toggle("hidden", period !== "custom");
+    document.getElementById("filter-custom-akhir-wrap").classList.toggle("hidden", period !== "custom");
+}
+
+function formatDateInput(date) {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+}
+
+function dateFromInput(value) {
+    const [year, month, day] = value.split("-").map(Number);
+    return new Date(year, month - 1, day);
+}
+
+async function fetchReportRows(queryFactory) {
+    const pageSize = 1000;
+    const rows = [];
+
+    for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await queryFactory().range(offset, offset + pageSize - 1);
+        if (error) return { data: null, error };
+
+        const page = data || [];
+        rows.push(...page);
+        if (page.length < pageSize) return { data: rows, error: null };
+    }
+}
+
+function getSelectedReportRange() {
+    const period = document.getElementById("filter-periode").value;
+    const now = new Date();
+    let year;
+    let month;
+    let start;
+    let end;
+
+    if (period === "bulan-ini" || period === "bulan-lalu") {
+        year = now.getFullYear();
+        month = now.getMonth() + (period === "bulan-lalu" ? 0 : 1);
+        start = new Date(year, month - 1, 1);
+        end = new Date(year, month, 0);
+    } else if (period === "triwulan-ini") {
+        year = Number(document.getElementById("filter-tahun").value);
+        if (!Number.isInteger(year) || year < 1900 || year > 2100) return null;
+        const quarter = Math.floor(now.getMonth() / 3);
+        start = new Date(year, quarter * 3, 1);
+        end = new Date(year, quarter * 3 + 3, 0);
+    } else if (period === "tahun-ini" || period === "tahun-spesifik") {
+        year = Number(document.getElementById("filter-tahun").value);
+        if (!Number.isInteger(year) || year < 1900 || year > 2100) return null;
+        start = new Date(year, 0, 1);
+        end = new Date(year, 11, 31);
+    } else if (period === "bulan-spesifik") {
+        const value = document.getElementById("filter-bulan").value;
+        if (!/^\d{4}-\d{2}$/.test(value)) return null;
+        const [selectedYear, selectedMonth] = value.split("-").map(Number);
+        if (selectedMonth < 1 || selectedMonth > 12) return null;
+        start = new Date(selectedYear, selectedMonth - 1, 1);
+        end = new Date(selectedYear, selectedMonth, 0);
+    } else if (period === "custom") {
+        const startValue = document.getElementById("filter-tanggal-mulai").value;
+        const endValue = document.getElementById("filter-tanggal-akhir").value;
+        if (!startValue || !endValue || startValue > endValue) return null;
+        return { startDate: startValue, endDate: endValue };
+    } else {
+        return null;
+    }
+
+    return {
+        startDate: formatDateInput(start),
+        endDate: formatDateInput(end)
+    };
+}
+
+async function handleFilterLaporan(event) {
+    if (event) event.preventDefault();
+    const range = getSelectedReportRange();
+    if (!range) {
+        showToast("Pilih periode laporan yang valid.");
+        return;
+    }
+    await loadReport(range.startDate, range.endDate);
+}
+
+async function loadReport(startDate, endDate) {
+    if (!startDate || !endDate) {
+        const range = getSelectedReportRange();
+        if (!range) {
+            showToast("Pilih periode laporan yang valid.");
+            return;
+        }
+        startDate = range.startDate;
+        endDate = range.endDate;
+    }
+
+    const requestId = ++reportRequestId;
+    await Promise.all([
+        loadKeuanganData(startDate, endDate, requestId),
+        renderChartLabaRugi(startDate, endDate, requestId)
+    ]);
 
     const {
         data,
@@ -3128,7 +3280,6 @@ async function loadReport() {
         return;
 
     }
-
 
     const tbody =
         document.getElementById(
@@ -3208,6 +3359,413 @@ async function loadReport() {
 
 }
 
+async function loadKeuanganData(startDate, endDate, requestId) {
+    const [penjualanResult, pembelianResult, returResult] = await Promise.all([
+        fetchReportRows(() => dbClient.from("transaksi")
+            .select("total")
+            .eq("tipe_transaksi", "KELUAR")
+            .gte("tanggal", startDate)
+            .lte("tanggal", endDate)
+            .order("tanggal")
+            .order("transaksi_id")),
+        fetchReportRows(() => dbClient.from("transaksi")
+            .select("total")
+            .eq("tipe_transaksi", "MASUK")
+            .gte("tanggal", startDate)
+            .lte("tanggal", endDate)
+            .order("tanggal")
+            .order("transaksi_id")),
+        fetchReportRows(() => dbClient.from("view_riwayat_retur")
+            .select("total")
+            .eq("tipe_retur", "RETUR_JUAL")
+            .gte("tanggal", startDate)
+            .lte("tanggal", endDate)
+            .order("tanggal"))
+    ]);
+
+    const queryErrors = [
+        penjualanResult.error,
+        pembelianResult.error,
+        returResult.error
+    ].filter(Boolean);
+
+    if (requestId !== reportRequestId) return;
+    if (queryErrors.length > 0) {
+        queryErrors.forEach(error => console.error("Gagal memuat data keuangan:", error));
+        showToast(`Gagal memuat data keuangan: ${queryErrors.map(error => error.message).join("; ")}`);
+        return;
+    }
+
+    const totalPenjualan = (penjualanResult.data || [])
+        .reduce((total, transaksi) => total + (Number(transaksi.total) || 0), 0);
+    const totalReturJual = (returResult.data || [])
+        .reduce((total, retur) => total + (Number(retur.total) || 0), 0);
+    const totalPemasukan = totalPenjualan - totalReturJual;
+    const totalPengeluaran = (pembelianResult.data || [])
+        .reduce((total, transaksi) => total + (Number(transaksi.total) || 0), 0);
+
+    document.getElementById("keu-pemasukan").textContent = rupiah(totalPemasukan);
+    document.getElementById("keu-pengeluaran").textContent = rupiah(totalPengeluaran);
+    document.getElementById("keu-laba").textContent = rupiah(totalPemasukan - totalPengeluaran);
+}
+
+async function renderChartLabaRugi(startDate, endDate, requestId) {
+    chartLabaRugi?.destroy();
+    chartLabaRugi = null;
+    const canvas = document.getElementById("chart-laba-rugi");
+    if (!window.Chart) {
+        console.error("Chart.js tidak termuat. Periksa koneksi internet.");
+        showToast("Grafik tidak dapat dimuat karena Chart.js tidak tersedia.");
+        return;
+    }
+
+    const { data, error } = await fetchReportRows(() => dbClient
+        .from("transaksi")
+        .select("tanggal, total, tipe_transaksi")
+        .gte("tanggal", startDate)
+        .lte("tanggal", endDate)
+        .order("tanggal")
+        .order("transaksi_id"));
+
+    if (requestId !== reportRequestId) return;
+    if (error) {
+        console.error("Gagal memuat data grafik laba rugi:", error);
+        showToast(`Gagal memuat grafik: ${error.message}`);
+        return;
+    }
+
+    const start = dateFromInput(startDate);
+    const end = dateFromInput(endDate);
+    const dayCount = Math.floor((end - start) / 86400000) + 1;
+    const groupByDay = dayCount <= 62;
+    const buckets = new Map();
+    const labels = [];
+    const keys = [];
+
+    if (groupByDay) {
+        const cursor = new Date(start);
+        while (cursor <= end) {
+            const key = formatDateInput(cursor);
+            keys.push(key);
+            labels.push(cursor.toLocaleDateString("id-ID", { day: "2-digit", month: "short" }));
+            buckets.set(key, { pemasukan: 0, pengeluaran: 0 });
+            cursor.setDate(cursor.getDate() + 1);
+        }
+    } else {
+        const cursor = new Date(start.getFullYear(), start.getMonth(), 1);
+        const lastMonth = new Date(end.getFullYear(), end.getMonth(), 1);
+        while (cursor <= lastMonth) {
+            const key = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, "0")}`;
+            keys.push(key);
+            labels.push(cursor.toLocaleDateString("id-ID", { month: "short", year: "numeric" }));
+            buckets.set(key, { pemasukan: 0, pengeluaran: 0 });
+            cursor.setMonth(cursor.getMonth() + 1);
+        }
+    }
+
+    (data || []).forEach(transaction => {
+        const date = dateFromInput(transaction.tanggal);
+        const key = groupByDay
+            ? transaction.tanggal
+            : `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+        const bucket = buckets.get(key);
+        if (!bucket) return;
+        const amount = Number(transaction.total) || 0;
+        if (transaction.tipe_transaksi === "KELUAR") bucket.pemasukan += amount;
+        if (transaction.tipe_transaksi === "MASUK") bucket.pengeluaran += amount;
+    });
+
+    chartLabaRugi = new Chart(canvas, {
+        type: "bar",
+        data: {
+            labels,
+            datasets: [
+                {
+                    label: "Pemasukan",
+                    data: keys.map(key => buckets.get(key).pemasukan),
+                    backgroundColor: "rgba(169, 201, 180, 0.85)",
+                    borderColor: "#6f9e7b",
+                    borderWidth: 1
+                },
+                {
+                    label: "Pengeluaran",
+                    data: keys.map(key => buckets.get(key).pengeluaran),
+                    backgroundColor: "rgba(233, 120, 142, 0.72)",
+                    borderColor: "#b84e68",
+                    borderWidth: 1
+                }
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: "index", intersect: false },
+            plugins: {
+                legend: { position: "bottom" },
+                tooltip: {
+                    callbacks: {
+                        label: context => `${context.dataset.label}: ${rupiah(context.raw)}`
+                    }
+                }
+            },
+            scales: {
+                y: {
+                    beginAtZero: true,
+                    ticks: { callback: value => rupiah(value) }
+                }
+            }
+        }
+    });
+    updateChartTheme();
+}
+
+async function handlePrintLaporan() {
+    const range = getSelectedReportRange();
+    if (!range) {
+        showToast("Pilih periode laporan yang valid.");
+        return;
+    }
+
+    const printWindow = window.open("", "_blank", "width=900,height=700");
+    if (!printWindow) {
+        showToast("Izinkan pop-up untuk mencetak laporan.");
+        return;
+    }
+
+    const [salesResult, purchasesResult, returResult] = await Promise.all([
+        fetchReportRows(() => dbClient
+            .from("transaksi")
+            .select("nomor_transaksi, tanggal, total, nama_pelanggan")
+            .eq("tipe_transaksi", "KELUAR")
+            .gte("tanggal", range.startDate)
+            .lte("tanggal", range.endDate)
+            .order("tanggal")
+            .order("transaksi_id")),
+        fetchReportRows(() => dbClient
+            .from("transaksi")
+            .select("nomor_transaksi, tanggal, total, supplier(nama_supplier)")
+            .eq("tipe_transaksi", "MASUK")
+            .gte("tanggal", range.startDate)
+            .lte("tanggal", range.endDate)
+            .order("tanggal")
+            .order("transaksi_id")),
+        fetchReportRows(() => dbClient
+            .from("view_riwayat_retur")
+            .select("tanggal, total")
+            .eq("tipe_retur", "RETUR_JUAL")
+            .gte("tanggal", range.startDate)
+            .lte("tanggal", range.endDate)
+            .order("tanggal"))
+    ]);
+
+    const queryError = salesResult.error || purchasesResult.error || returResult.error;
+    if (queryError) {
+        console.error("Gagal menyiapkan cetak laporan:", queryError);
+        printWindow.close();
+        showToast(`Gagal memuat laporan untuk dicetak: ${queryError.message}`);
+        return;
+    }
+
+    const returns = returResult.data || [];
+    const sales = salesResult.data || [];
+    const purchases = purchasesResult.data || [];
+    const sumTotal = rows => rows.reduce((sum, item) => sum + (Number(item.total) || 0), 0);
+    const totalSales = sumTotal(sales);
+    const totalReturns = sumTotal(returns);
+    const totalIncome = totalSales - totalReturns;
+    const totalExpense = sumTotal(purchases);
+    const printRupiah = value => rupiah(value).replace(/[\u00a0\u202f]/g, " ");
+    const printedAt = new Intl.DateTimeFormat("id-ID", {
+        day: "2-digit",
+        month: "long",
+        year: "numeric"
+    }).format(new Date());
+    const salesRows = sales.length
+        ? sales.map(item => {
+            const customer = String(item.nama_pelanggan || "").trim() || "-";
+            return `
+                <tr>
+                    <td>${formatDate(item.tanggal)}</td>
+                    <td>${escapeHTML(customer)}</td>
+                    <td>${escapeHTML(item.nomor_transaksi || "-")}</td>
+                    <td class="amount">${printRupiah(item.total)}</td>
+                </tr>
+            `;
+        }).join("")
+        : `<tr><td colspan="4" class="empty">Tidak ada transaksi pada periode ini.</td></tr>`;
+    const purchaseRows = purchases.length
+        ? purchases.map(item => {
+            const supplier = Array.isArray(item.supplier) ? item.supplier[0] : item.supplier;
+            const supplierName = String(supplier?.nama_supplier || "").trim() || "-";
+            return `
+                <tr>
+                    <td>${formatDate(item.tanggal)}</td>
+                    <td>${escapeHTML(supplierName)}</td>
+                    <td>${escapeHTML(item.nomor_transaksi || "-")}</td>
+                    <td class="amount">${printRupiah(item.total)}</td>
+                </tr>
+            `;
+        }).join("")
+        : `<tr><td colspan="4" class="empty">Tidak ada transaksi pada periode ini.</td></tr>`;
+    const returnRows = returns.length
+        ? returns.map(item => `
+            <tr>
+                <td>${formatDate(item.tanggal)}</td>
+                <td>Retur penjualan</td>
+                <td class="amount">-${printRupiah(item.total)}</td>
+            </tr>
+        `).join("")
+        : "";
+
+    const printStyles = `
+        * { box-sizing: border-box; }
+        @page { size: A4; margin: 15mm; }
+        html, body { min-height: 100%; margin: 0; background: #fff; }
+        body {
+            padding: 0 0 18mm;
+            color: #222;
+            font: 14px "Times New Roman", Times, serif;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+        }
+        .report-header {
+            margin-bottom: 22px;
+            padding-bottom: 14px;
+            border-bottom: 2px solid #2c4a3b;
+            text-align: center;
+        }
+        h1 { margin: 0 0 6px; color: #2c4a3b; font-size: 24px; font-weight: 700; letter-spacing: 0.4px; }
+        .subtitle, .period { margin: 4px 0; }
+        .subtitle { color: #2c4a3b; }
+        .period { color: #333; }
+        h2 { margin: 22px 0 8px; font-size: 15px; break-after: avoid-page; }
+        table { width: 100%; margin-bottom: 30px; border-collapse: collapse; }
+        .sales-table, .purchases-table { table-layout: fixed; }
+        .sales-table col:nth-child(1), .purchases-table col:nth-child(1) { width: 16%; }
+        .sales-table col:nth-child(2), .purchases-table col:nth-child(2) { width: 34%; }
+        .sales-table col:nth-child(3), .purchases-table col:nth-child(3) { width: 30%; }
+        .sales-table col:nth-child(4), .purchases-table col:nth-child(4) { width: 20%; }
+        th, td {
+            padding: 8px 12px;
+            border: 0;
+            border-bottom: 1px solid #ddd;
+            text-align: left;
+        }
+        thead th { background: #eef2f6; font-weight: 700; }
+        tfoot th, tfoot td { border-top: 1px solid #999; font-weight: 700; }
+        .amount { text-align: right; white-space: nowrap; }
+        .total-label { text-align: left; white-space: nowrap; }
+        .total-amount { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+        .empty { color: #666; text-align: center; }
+        .summary {
+            margin-top: 28px;
+            padding: 4px 12px;
+            border-left: 4px solid #2c4a3b;
+            background: #f8fafc;
+            break-inside: avoid;
+        }
+        .summary h2 { margin: 10px 0 6px; }
+        .summary table { margin-bottom: 0; background: transparent; }
+        .summary th, .summary td { background: transparent; }
+        .summary tr:last-child th, .summary tr:last-child td { border-bottom: 0; }
+        .profit-row th, .profit-row td {
+            border-top: 2px solid #2c4a3b;
+            font-size: 20px;
+            font-weight: 700;
+        }
+        .report-footer {
+            position: fixed;
+            right: 0;
+            bottom: 0;
+            width: 100%;
+            color: #666;
+            font-size: 10px;
+            text-align: right;
+        }
+        thead { display: table-header-group; }
+        @media print {
+            tr { break-inside: avoid; }
+        }
+    `;
+
+    printWindow.document.open();
+    printWindow.document.write(`
+        <!DOCTYPE html>
+        <html lang="id">
+        <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <title>Laporan Laba Rugi GlowStock</title>
+            <style>${printStyles}</style>
+        </head>
+        <body>
+            <header class="report-header">
+                <h1>LAPORAN LABA RUGI</h1>
+                <p class="subtitle">GlowStock - Sistem Persediaan Kosmetik</p>
+                <p class="period">Periode: ${formatDate(range.startDate)} s/d ${formatDate(range.endDate)}</p>
+            </header>
+            <section>
+                <h2>PEMASUKAN (TRANSAKSI KELUAR)</h2>
+                <table class="sales-table">
+                    <colgroup><col><col><col><col></colgroup>
+                    <thead><tr><th>Tanggal</th><th>Pelanggan</th><th>No. Transaksi</th><th class="amount">Jumlah</th></tr></thead>
+                    <tbody>${salesRows}</tbody>
+                    <tfoot>
+                        <tr class="total-row">
+                            <th class="total-label" colspan="3">Total Pemasukan</th>
+                            <td class="total-amount">${printRupiah(totalSales)}</td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </section>
+            ${returnRows ? `
+                <section>
+                    <h2>PENGURANG PEMASUKAN (RETUR PENJUALAN)</h2>
+                    <table>
+                        <thead><tr><th>Tanggal</th><th>Keterangan</th><th class="amount">Jumlah</th></tr></thead>
+                        <tbody>${returnRows}</tbody>
+                        <tfoot>
+                            <tr class="total-row">
+                                <th class="total-label" colspan="2">Total Retur</th>
+                                <td class="total-amount">-${printRupiah(totalReturns)}</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </section>
+            ` : ""}
+            <section>
+                <h2>PENGELUARAN (TRANSAKSI MASUK)</h2>
+                <table class="purchases-table">
+                    <colgroup><col><col><col><col></colgroup>
+                    <thead><tr><th>Tanggal</th><th>Supplier</th><th>No. Transaksi</th><th class="amount">Jumlah</th></tr></thead>
+                    <tbody>${purchaseRows}</tbody>
+                    <tfoot>
+                        <tr class="total-row">
+                            <th class="total-label" colspan="3">Total Pengeluaran</th>
+                            <td class="total-amount">${printRupiah(totalExpense)}</td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </section>
+            <section class="summary">
+                <h2>RINGKASAN LABA RUGI</h2>
+                <table>
+                    <tbody>
+                        <tr><th>Total Pemasukan Bersih</th><td class="amount">${printRupiah(totalIncome)}</td></tr>
+                        <tr><th>Total Pengeluaran</th><td class="amount">${printRupiah(totalExpense)}</td></tr>
+                        <tr class="profit-row"><th>LABA KOTOR</th><td class="amount">${printRupiah(totalIncome - totalExpense)}</td></tr>
+                    </tbody>
+                </table>
+            </section>
+            <footer class="report-footer">Dicetak pada: ${printedAt}</footer>
+        </body>
+        </html>
+    `);
+    printWindow.document.close();
+    printWindow.focus();
+    printWindow.setTimeout(() => printWindow.print(), 350);
+}
+
 
 // =====================================================
 // UTILITY
@@ -3269,3 +3827,331 @@ function escapeHTML(value) {
         );
 
 }
+
+// =====================================================
+// RETUR
+// =====================================================
+
+let kriteriaRetur = [];
+let returContext = null;
+let returTransaksiTertuju = "";
+
+function initReturEvents() {
+    document.getElementById("retur-pilih-transaksi")?.addEventListener("change", handleReturTransaksiChange);
+    document.getElementById("retur-kriteria")?.addEventListener("change", handleKriteriaChange);
+    document.getElementById("btn-simpan-retur")?.addEventListener("click", prosesSimpanRetur);
+    loadReturData();
+}
+
+async function fetchKriteriaRetur(tipeRetur = null) {
+    const select = document.getElementById("retur-kriteria");
+    const { data, error } = await dbClient
+        .from("kriteria_retur")
+        .select("*")
+        .order("tipe_retur")
+        .order("kode");
+
+    if (error) {
+        console.error("Gagal memuat kriteria retur:", error);
+        showToast(`Gagal memuat kriteria retur: ${error.message}`);
+        return false;
+    }
+
+    kriteriaRetur = data || [];
+    const tersedia = tipeRetur
+        ? kriteriaRetur.filter(kriteria => kriteria.tipe_retur === tipeRetur)
+        : kriteriaRetur;
+    select.innerHTML = `<option value="">Pilih kriteria</option>` + tersedia
+        .map(kriteria => `<option value="${kriteria.kriteria_id}">${escapeHTML(kriteria.nama)}</option>`)
+        .join("");
+    return true;
+}
+
+function handleKriteriaChange() {
+    const kriteriaId = Number(document.getElementById("retur-kriteria").value);
+    const kriteria = kriteriaRetur.find(k => k.kriteria_id === kriteriaId);
+    document.getElementById("retur-keterangan-group").classList.toggle("hidden", !kriteria || !kriteria.butuh_keterangan);
+}
+
+async function loadReturForm() {
+    const select = document.getElementById("retur-pilih-transaksi");
+    const transaksiId = returTransaksiTertuju || select.value;
+    const { data, error } = await dbClient
+        .from("transaksi")
+        .select("*, supplier(nama_supplier)")
+        .in("tipe_transaksi", ["MASUK", "KELUAR"])
+        .order("tanggal", { ascending: false });
+
+    if (error) {
+        console.error("Gagal memuat transaksi untuk retur:", error);
+        showToast(`Gagal memuat transaksi: ${error.message}`);
+        return;
+    }
+
+    select.innerHTML = `<option value="">Pilih transaksi asal</option>` + (data || [])
+        .map(trx => `<option value="${trx.transaksi_id}">${escapeHTML(trx.nomor_transaksi)} - ${escapeHTML(trx.tipe_transaksi === "KELUAR" ? (trx.nama_pelanggan || "Pelanggan Umum") : (trx.supplier?.nama_supplier || "Supplier"))} - ${formatDate(trx.tanggal)}</option>`)
+        .join("");
+    await fetchKriteriaRetur();
+
+    if (transaksiId && (data || []).some(transaksi => String(transaksi.transaksi_id) === String(transaksiId))) {
+        select.value = String(transaksiId);
+        returTransaksiTertuju = "";
+        await handleReturTransaksiChange();
+    } else {
+        returTransaksiTertuju = "";
+        returContext = null;
+        resetReturItems();
+    }
+}
+
+function openKasirRetur(transaksiId) {
+    returTransaksiTertuju = String(transaksiId);
+    document.querySelector('.nav-item[data-page="retur"]')?.click();
+}
+
+async function handleReturTransaksiChange() {
+    const transaksiId = Number(document.getElementById("retur-pilih-transaksi").value);
+    const container = document.getElementById("retur-items");
+    container.innerHTML = "";
+    document.getElementById("retur-keterangan").value = "";
+    document.getElementById("retur-keterangan-group").classList.add("hidden");
+    returContext = null;
+
+    if (!transaksiId) {
+        await fetchKriteriaRetur();
+        return;
+    }
+
+    const { data: transaksi, error: transaksiError } = await dbClient
+        .from("transaksi")
+        .select("transaksi_id, nomor_transaksi, tanggal, tipe_transaksi")
+        .eq("transaksi_id", transaksiId)
+        .single();
+
+    if (transaksiError || !transaksi) {
+        console.error("Gagal memuat transaksi asal:", transaksiError);
+        showToast(`Gagal memuat transaksi: ${transaksiError?.message || "Transaksi tidak ditemukan."}`);
+        return;
+    }
+
+    let details;
+    try {
+        const detailResponse = await fetch(
+            `https://wnvwiffsfrxvjmxdkbaq.supabase.co/rest/v1/detail_transaksi?transaksi_id=eq.${transaksiId}&select=*,produk(nama_produk,kode_produk)`,
+            {
+                mode: "cors",
+                headers: {
+                    apikey: "sb_publishable_zt9G9KvAgsKbawg2WAf3_w_kfqeijzA",
+                    Authorization: "Bearer sb_publishable_zt9G9KvAgsKbawg2WAf3_w_kfqeijzA"
+                }
+            }
+        );
+
+        if (!detailResponse.ok) {
+            const errorBody = await detailResponse.json().catch(() => null);
+            throw new Error(errorBody?.message || `HTTP ${detailResponse.status}`);
+        }
+
+        details = await detailResponse.json();
+    } catch (detailError) {
+        console.error("Gagal memuat detail transaksi:", detailError);
+        showToast(`Gagal memuat produk transaksi: ${detailError.message}`);
+        return;
+    }
+
+    const detailIds = (details || []).map(detail => detail.detail_id);
+    const returTerpakai = {};
+    if (detailIds.length > 0) {
+        const { data: returData, error: returError } = await dbClient
+            .from("detail_retur")
+            .select("detail_transaksi_id, jumlah")
+            .in("detail_transaksi_id", detailIds);
+
+        if (returError) {
+            console.error("Gagal memuat jumlah retur sebelumnya:", returError);
+            showToast(`Gagal memeriksa retur sebelumnya: ${returError.message}`);
+            return;
+        }
+
+        (returData || []).forEach(retur => {
+            returTerpakai[retur.detail_transaksi_id] = (returTerpakai[retur.detail_transaksi_id] || 0) + Number(retur.jumlah);
+        });
+    }
+
+    returContext = { transaksi, details: details || [], returTerpakai };
+    const tipeRetur = transaksi.tipe_transaksi === "MASUK" ? "RETUR_BELI" : "RETUR_JUAL";
+    await fetchKriteriaRetur(tipeRetur);
+
+    (details || []).forEach(detail => {
+        const produk = Array.isArray(detail.produk) ? detail.produk[0] : detail.produk;
+        const sisa = Number(detail.jumlah) - (returTerpakai[detail.detail_id] || 0);
+        if (sisa <= 0) return;
+
+        const row = document.createElement("div");
+        row.className = "transaction-item";
+        row.innerHTML = `
+            <div><label>Produk</label><input type="text" readonly value="${escapeHTML(produk?.nama_produk || "")}"></div>
+            <div><label>Jumlah (max ${sisa})</label><input type="number" class="retur-jumlah" min="0" max="${sisa}" step="1" value="0" data-detail-id="${detail.detail_id}" data-produk-id="${detail.produk_id}" data-harga="${detail.harga}"></div>
+            <div><label>Subtotal</label><input type="text" class="retur-subtotal" readonly value="Rp0"></div>
+        `;
+        container.appendChild(row);
+
+        const quantityInput = row.querySelector(".retur-jumlah");
+        quantityInput.addEventListener("input", () => {
+            const jumlah = Math.min(
+                Number(quantityInput.max),
+                Math.max(0, Math.floor(Number(quantityInput.value) || 0))
+            );
+            quantityInput.value = jumlah;
+            row.querySelector(".retur-subtotal").value =
+                rupiah(jumlah * Number(quantityInput.dataset.harga || 0));
+        });
+    });
+
+    if (container.childElementCount === 0) {
+        showToast("Semua produk di transaksi ini sudah diretur.");
+    }
+}
+
+function resetReturItems() {
+    document.getElementById("retur-items").innerHTML = "";
+    document.getElementById("retur-kriteria").innerHTML = `<option value="">Pilih kriteria</option>`;
+    document.getElementById("retur-keterangan").value = "";
+    document.getElementById("retur-keterangan-group").classList.add("hidden");
+}
+
+async function prosesSimpanRetur() {
+    const transaksiId = Number(document.getElementById("retur-pilih-transaksi").value);
+    const kriteriaId = Number(document.getElementById("retur-kriteria").value);
+    const keterangan = document.getElementById("retur-keterangan").value.trim();
+
+    if (!transaksiId || !returContext || !kriteriaId) {
+        showToast("Pilih transaksi asal dan kriteria retur.");
+        return;
+    }
+
+    const kriteria = kriteriaRetur.find(k => k.kriteria_id === kriteriaId);
+    if (kriteria?.butuh_keterangan && !keterangan) {
+        showToast("Keterangan wajib diisi.");
+        return;
+    }
+
+    const items = [];
+    document.querySelectorAll(".retur-jumlah").forEach(input => {
+        const jumlah = Number(input.value) || 0;
+        if (jumlah > 0) {
+            items.push({
+                detail_transaksi_id: Number(input.dataset.detailId),
+                produk_id: Number(input.dataset.produkId),
+                jumlah,
+                harga: Number(input.dataset.harga)
+            });
+        }
+    });
+
+    if (items.length === 0) {
+        showToast("Isi minimal satu produk.");
+        return;
+    }
+
+    const tanggalTransaksi = new Date(`${returContext.transaksi.tanggal}T00:00:00`);
+    const hariIni = new Date();
+    hariIni.setHours(0, 0, 0, 0);
+    const bedaHari = Math.floor((hariIni - tanggalTransaksi) / 86400000);
+    if (Number.isNaN(tanggalTransaksi.getTime()) || bedaHari < 0 || bedaHari > 3) {
+        showToast("Gagal: Retur maksimal 3 hari.");
+        return;
+    }
+
+    const tipeRetur = returContext.transaksi.tipe_transaksi === "MASUK" ? "RETUR_BELI" : "RETUR_JUAL";
+    const submitButton = document.getElementById("btn-simpan-retur");
+    submitButton.disabled = true;
+    submitButton.textContent = "Memproses...";
+
+    try {
+        const { error } = await dbClient.rpc("proses_retur", {
+            p_transaksi_id: transaksiId,
+            p_tipe_retur: tipeRetur,
+            p_kriteria_id: kriteriaId,
+            p_keterangan: keterangan || null,
+            p_items: items
+        });
+
+        if (error) {
+            console.error("Gagal menyimpan retur:", error);
+            showToast(error.message);
+            return;
+        }
+        document.getElementById("retur-pilih-transaksi").value = "";
+        document.getElementById("retur-pilih-transaksi").value = "";
+        resetReturItems();
+        returContext = null;
+        await Promise.all([loadProducts(), loadTransactions(), loadDashboard(), loadReport()]);
+        await loadReturForm();
+        await loadReturData();
+        showToast("Retur berhasil disimpan!");
+    } catch (error) {
+        console.error("Gagal menyimpan retur:", error);
+        showToast(`Gagal menyimpan retur: ${error.message || "Terjadi kesalahan."}`);
+    } finally {
+        submitButton.disabled = false;
+        submitButton.textContent = "Proses Retur";
+    }
+}
+
+window.openKasirRetur = openKasirRetur;
+
+async function loadReturData() {
+    const { data, error } = await dbClient
+        .from("view_riwayat_retur")
+        .select("*")
+        .order("tanggal", { ascending: false });
+
+    if (error) {
+        console.error("Gagal memuat riwayat retur:", error);
+        showToast(`Gagal memuat riwayat retur: ${error.message}`);
+        return;
+    }
+
+    const tbody = document.getElementById("retur-table");
+    const totalSemuaRetur = (data || []).reduce((total, retur) => total + (Number(retur.total) || 0), 0);
+    document.getElementById("retur-total").textContent = rupiah(totalSemuaRetur);
+
+    if (!data || data.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="8"><div class="empty-state">Belum ada data retur.</div></td></tr>`;
+        return;
+    }
+
+    tbody.innerHTML = data.map((r, index) => `
+        <tr>
+            <td>${index + 1}</td>
+            <td><strong>${escapeHTML(r.nomor_retur)}</strong></td>
+            <td>${formatDate(r.tanggal)}</td>
+            <td><span class="badge ${r.tipe_retur === "RETUR_BELI" ? "badge-masuk" : "badge-keluar"}">${r.tipe_retur === "RETUR_BELI" ? "Retur Beli" : "Retur Jual"}</span></td>
+            <td>${escapeHTML(r.kriteria_nama)}</td>
+            <td>${escapeHTML(r.nomor_transaksi_asal)}</td>
+            <td><strong>${rupiah(r.total)}</strong></td>
+            <td><button type="button" class="action-btn delete-btn" onclick="hapusRetur(${Number(r.retur_id)})">🗑️</button></td>
+        </tr>
+    `).join("");
+}
+
+window.hapusRetur = async function(returId) {
+    if (!window.confirm("Yakin ingin menghapus retur ini? Stok akan dikembalikan.")) {
+        return;
+    }
+
+    try {
+        const { error } = await dbClient.rpc("hapus_retur", { p_retur_id: returId });
+        if (error) {
+            showToast(error.message);
+            return;
+        }
+
+        await Promise.all([loadReturData(), loadProducts()]);
+        showToast("Retur berhasil dihapus");
+    } catch (error) {
+        console.error("Gagal menghapus retur:", error);
+        showToast(error.message);
+    }
+};

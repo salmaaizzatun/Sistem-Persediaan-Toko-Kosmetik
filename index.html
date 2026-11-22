@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>GlowStock - Persediaan Kosmetik</title>
-    <link rel="stylesheet" href="css/style.css?v=glow-dark-mode-1">
+    <link rel="stylesheet" href="css/style.css?v=glow-report-features-20261121">
 </head>
 
 <body>
@@ -25,6 +25,7 @@
             <button class="nav-item" data-page="produk">💄 Data Produk</button>
             <button class="nav-item" data-page="supplier">📦 Supplier</button>
             <button class="nav-item" data-page="transaksi">🧾 Transaksi</button>
+            <button class="nav-item" data-page="retur">↩️ Retur</button>
             <button class="nav-item" data-page="laporan">📊 Laporan</button>
         </nav>
 
@@ -246,6 +247,81 @@
             </div>
         </section>
 
+        <!-- RETUR -->
+        <section id="retur-page" class="page">
+            <div class="page-header">
+                <div>
+                    <h2>Kasir Retur</h2>
+                    <p>Proses pengembalian barang dari transaksi</p>
+                </div>
+            </div>
+
+            <div class="info-box">
+                <strong>⚠️ Aturan Retur:</strong> Maksimal 3 hari dari tanggal transaksi, wajib membawa struk, dan barang tidak rusak karena kesalahan pembeli.
+            </div>
+
+            <div class="form-row">
+                <div>
+                    <label for="retur-pilih-transaksi">Pilih Transaksi Asal</label>
+                    <select id="retur-pilih-transaksi" required>
+                        <option value="">Pilih transaksi asal</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="retur-kriteria">Kriteria Retur</label>
+                    <select id="retur-kriteria" required>
+                        <option value="">Pilih kriteria</option>
+                    </select>
+                </div>
+            </div>
+
+            <div id="retur-keterangan-group" class="hidden">
+                <label for="retur-keterangan">Keterangan Tambahan</label>
+                <textarea id="retur-keterangan" rows="3"></textarea>
+            </div>
+
+            <div class="transaction-builder">
+                <div class="builder-title">
+                    <h4>Produk yang Diretur</h4>
+                </div>
+                <div id="retur-items"></div>
+                <div class="transaction-total">
+                    <span>Total Retur</span>
+                    <strong id="retur-total">Rp0</strong>
+                </div>
+            </div>
+
+            <div class="panel" style="margin-top: 25px;">
+                <div class="panel-header">
+                    <div>
+                        <h3>Riwayat Retur</h3>
+                        <p>Daftar retur yang telah diproses</p>
+                    </div>
+                </div>
+                <div class="table-card">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>No</th>
+                                <th>Nomor Retur</th>
+                                <th>Tanggal</th>
+                                <th>Tipe</th>
+                                <th>Kriteria</th>
+                                <th>Transaksi Asal</th>
+                                <th>Total</th>
+                                <th>Aksi</th>
+                            </tr>
+                        </thead>
+                        <tbody id="retur-table"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="modal-actions">
+                <button type="button" class="btn btn-primary" id="btn-simpan-retur">Proses Retur</button>
+            </div>
+        </section>
+
         <!-- LAPORAN -->
         <section id="laporan-page" class="page">
             <div class="page-header">
@@ -270,6 +346,63 @@
                     </thead>
                     <tbody id="laporan-table"></tbody>
                 </table>
+            </div>
+
+            <div class="page-header" style="margin-top: 40px;">
+                <div>
+                    <h2>Laporan Laba Rugi Otomatis</h2>
+                    <p>Data ditarik otomatis dari Transaksi Masuk (Modal) dan Transaksi Keluar (Penjualan).</p>
+                </div>
+                <button type="button" class="btn btn-secondary" id="btn-cetak-laporan">Cetak Laporan</button>
+            </div>
+
+            <form id="filter-laporan-form" class="panel report-filter">
+                <div class="report-filter-field">
+                    <label for="filter-periode">Periode</label>
+                    <select id="filter-periode">
+                        <option value="bulan-ini">Bulan Ini</option>
+                        <option value="bulan-lalu">Bulan Lalu</option>
+                        <option value="triwulan-ini">Triwulan Ini</option>
+                        <option value="tahun-ini">Tahun Ini</option>
+                        <option value="bulan-spesifik">Pilih Bulan Spesifik</option>
+                        <option value="tahun-spesifik">Pilih Tahun Spesifik</option>
+                        <option value="custom">Custom</option>
+                    </select>
+                </div>
+                <div class="report-filter-field hidden" id="filter-bulan-wrap">
+                    <label for="filter-bulan">Bulan</label>
+                    <input type="month" id="filter-bulan">
+                </div>
+                <div class="report-filter-field hidden" id="filter-tahun-wrap">
+                    <label for="filter-tahun">Tahun</label>
+                    <input type="number" id="filter-tahun" min="1900" max="2100">
+                </div>
+                <div class="report-filter-field hidden" id="filter-custom-wrap">
+                    <label for="filter-tanggal-mulai">Tanggal Mulai</label>
+                    <input type="date" id="filter-tanggal-mulai">
+                </div>
+                <div class="report-filter-field hidden" id="filter-custom-akhir-wrap">
+                    <label for="filter-tanggal-akhir">Tanggal Akhir</label>
+                    <input type="date" id="filter-tanggal-akhir">
+                </div>
+                <button type="submit" class="btn btn-primary" id="btn-filter-laporan">Terapkan</button>
+            </form>
+
+            <div class="stat-grid">
+                <div class="stat-card"><div class="stat-icon pink">📥</div><div><span>Total Pemasukan</span><strong id="keu-pemasukan">Rp0</strong></div></div>
+                <div class="stat-card"><div class="stat-icon purple">📤</div><div><span>Total Pengeluaran</span><strong id="keu-pengeluaran">Rp0</strong></div></div>
+                <div class="stat-card"><div class="stat-icon green">💰</div><div><span>Laba Kotor</span><strong id="keu-laba">Rp0</strong></div></div>
+            </div>
+            <div class="panel report-chart-panel">
+                <div class="panel-header">
+                    <div>
+                        <h3>Pendapatan vs Pengeluaran</h3>
+                        <p>Rekap transaksi sesuai periode yang dipilih</p>
+                    </div>
+                </div>
+                <div class="report-chart-container" id="chart-laba-rugi-container">
+                    <canvas id="chart-laba-rugi" aria-label="Grafik pendapatan dan pengeluaran" role="img"></canvas>
+                </div>
             </div>
         </section>
     </main>
@@ -484,7 +617,7 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
     <!-- Script aplikasi utama -->
-    <script src="js/app.js?v=glow-no-change-fallback-20261002"></script>
+    <script src="js/app.js?v=glow-report-features-20261121"></script>
 
 </body>
 </html>
