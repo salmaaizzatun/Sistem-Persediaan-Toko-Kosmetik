@@ -14,6 +14,40 @@
     display: none !important;
 }
 
+.retur-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 24px;
+    padding: 6px;
+    background: #f0f3f0;
+    border-radius: 14px;
+}
+
+.retur-tab {
+    min-height: 54px;
+    padding: 12px 18px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: transparent;
+    color: #53615a;
+    font: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.retur-tab:not(.active):hover {
+    background: rgba(49, 87, 78, 0.08);
+}
+
+.retur-tab.active {
+    background: #31574e;
+    color: #f2f7f3;
+    box-shadow: 0 3px 10px rgba(32, 63, 54, 0.16);
+}
+
 
 :root {
 
@@ -1486,6 +1520,35 @@ textarea {
         1px solid #f1e5e8;
 }
 
+#retur-supplier-items .transaction-item {
+
+    grid-template-columns:
+        minmax(0, 2fr) minmax(0, 1fr);
+
+    align-items: start;
+
+    column-gap: 16px;
+}
+
+#retur-supplier-items .transaction-item > div {
+
+    min-width: 0;
+}
+
+#retur-supplier-items .transaction-item label {
+
+    margin-top: 0;
+}
+
+#retur-supplier-items .transaction-item small {
+
+    display: block;
+
+    margin-top: 8px;
+
+    line-height: 1.4;
+}
+
 
 .transaction-item button {
 
@@ -1789,6 +1852,14 @@ textarea {
 
 @media (max-width: 600px) {
 
+    #retur-supplier-items .transaction-item {
+
+        grid-template-columns: minmax(0, 1fr);
+
+        align-items: stretch;
+    }
+
+
     .stat-grid {
 
         grid-template-columns: 1fr;
@@ -2091,15 +2162,25 @@ body.dark-mode .builder-title h4 {
 
 body.dark-mode .nav-item:hover,
 body.dark-mode .sidebar-footer,
-body.dark-mode .transaction-builder {
+body.dark-mode .transaction-builder,
+body.dark-mode .retur-tabs {
     background: #2c332d;
     color: var(--text);
 }
 
 body.dark-mode .nav-item.active,
-body.dark-mode .btn-primary {
+body.dark-mode .btn-primary,
+body.dark-mode .retur-tab.active {
     background: #31574e;
     color: #f2f7f3;
+}
+
+body.dark-mode .retur-tab {
+    color: var(--text);
+}
+
+body.dark-mode .retur-tab:not(.active):hover {
+    background: #363d37;
 }
 
 body.dark-mode .date-box,
