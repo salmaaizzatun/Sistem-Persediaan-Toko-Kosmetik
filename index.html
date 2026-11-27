@@ -136,6 +136,16 @@
                 <div class="panel">
                     <div class="panel-header">
                         <div>
+                            <h3>Produk Mendekati Kadaluarsa</h3>
+                            <p>Kadaluarsa dalam 60 hari atau sudah terlewati</p>
+                        </div>
+                    </div>
+                    <div id="expired-list" class="low-stock-list"></div>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-header">
+                        <div>
                             <h3>Transaksi Terbaru</h3>
                             <p>Aktivitas persediaan</p>
                         </div>
@@ -256,8 +266,18 @@
                 </div>
             </div>
 
+            <div class="retur-tabs" role="tablist" aria-label="Jenis retur">
+                <button type="button" class="retur-tab active" id="tab-pelanggan" role="tab" aria-selected="true" aria-controls="panel-retur-pelanggan">
+                    Retur Pelanggan
+                </button>
+                <button type="button" class="retur-tab" id="tab-supplier" role="tab" aria-selected="false" aria-controls="panel-retur-supplier">
+                    Retur Supplier
+                </button>
+            </div>
+
+            <div id="panel-retur-pelanggan" class="retur-tab-panel" role="tabpanel" aria-labelledby="tab-pelanggan">
             <div class="info-box">
-                <strong>⚠️ Aturan Retur:</strong> Maksimal 3 hari dari tanggal transaksi, wajib membawa struk, dan barang tidak rusak karena kesalahan pembeli.
+                <strong>⚠️ Aturan Retur Pelanggan:</strong> Maksimal 1 hari dari tanggal transaksi, wajib membawa struk, dan barang tidak rusak karena kesalahan pembeli.
             </div>
 
             <div class="form-row">
@@ -320,6 +340,61 @@
             <div class="modal-actions">
                 <button type="button" class="btn btn-primary" id="btn-simpan-retur">Proses Retur</button>
             </div>
+            </div>
+
+            <div id="panel-retur-supplier" class="retur-tab-panel hidden" role="tabpanel" aria-labelledby="tab-supplier">
+            <div class="panel" style="margin-top: 25px;">
+                <div class="panel-header">
+                    <div>
+                        <h3>Retur ke Supplier</h3>
+                        <p>Retur pembelian harus menggunakan nota transaksi masuk maksimal 2 hari.</p>
+                    </div>
+                </div>
+                <form id="retur-supplier-form">
+                    <label for="retur-supplier-transaksi">Pilih Transaksi Masuk</label>
+                    <select id="retur-supplier-transaksi" required>
+                        <option value="">Pilih Transaksi Masuk</option>
+                    </select>
+                    <div id="retur-supplier-items" class="transaction-builder"></div>
+                    <div class="transaction-total">
+                        <span>Total Retur</span>
+                        <strong id="retur-supplier-total">Rp0</strong>
+                    </div>
+                    <label for="retur-supplier-alasan">Keterangan Tambahan</label>
+                    <textarea id="retur-supplier-alasan" rows="3"></textarea>
+                    <div class="modal-actions">
+                        <button type="submit" class="btn btn-primary" id="btn-simpan-retur-supplier">Simpan Retur Supplier</button>
+                    </div>
+                </form>
+            </div>
+
+            <div class="panel" style="margin-top: 25px;">
+                <div class="panel-header">
+                    <div>
+                        <h3>Riwayat Retur ke Supplier</h3>
+                        <p>Daftar retur pembelian yang telah diproses</p>
+                    </div>
+                </div>
+                <div class="table-card">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>No</th>
+                                <th>Tanggal</th>
+                                <th>No. Transaksi</th>
+                                <th>Supplier</th>
+                                <th>Produk</th>
+                                <th>Jumlah</th>
+                                <th>Total Nominal</th>
+                                <th>Alasan</th>
+                            </tr>
+                        </thead>
+                        <tbody id="retur-supplier-table"></tbody>
+                    </table>
+                </div>
+            </div>
+            </div>
+
         </section>
 
         <!-- LAPORAN -->
@@ -464,6 +539,9 @@
                     <option value="botol">botol</option>
                     <option value="tube">tube</option>
                 </select>
+
+                <label for="tanggal-kadaluarsa">Tanggal Kadaluarsa (Opsional)</label>
+                <input type="date" id="tanggal-kadaluarsa">
 
                 <div class="modal-actions">
                     <button type="button" class="btn btn-secondary close-modal" data-modal="produk-modal">Batal</button>
@@ -617,7 +695,7 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
     <!-- Script aplikasi utama -->
-    <script src="js/app.js?v=glow-report-features-20261121"></script>
+    <script src="js/app.js?v=dashboard-expiry-20261128"></script>
 
 </body>
 </html>
