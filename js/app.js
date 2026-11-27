@@ -34,6 +34,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
     initNavigation();
 
+    initTabRetur();
+
     initDate();
 
     initProductEvents();
@@ -54,10 +56,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
     loadSuppliers();
     loadTransactions();
+    loadRiwayatReturSupplier();
 
     loadReport();
 
 });
+
+function initTabRetur() {
+    const tabPelanggan = document.getElementById("tab-pelanggan");
+    const tabSupplier = document.getElementById("tab-supplier");
+    const panelPelanggan = document.getElementById("panel-retur-pelanggan");
+    const panelSupplier = document.getElementById("panel-retur-supplier");
+
+    if (!tabPelanggan || !tabSupplier || !panelPelanggan || !panelSupplier) return;
+
+    tabPelanggan.addEventListener("click", () => {
+        panelPelanggan.classList.remove("hidden");
+        panelSupplier.classList.add("hidden");
+        tabPelanggan.classList.add("active");
+        tabSupplier.classList.remove("active");
+        tabPelanggan.setAttribute("aria-selected", "true");
+        tabSupplier.setAttribute("aria-selected", "false");
+    });
+
+    tabSupplier.addEventListener("click", () => {
+        panelSupplier.classList.remove("hidden");
+        panelPelanggan.classList.add("hidden");
+        tabSupplier.classList.add("active");
+        tabPelanggan.classList.remove("active");
+        tabSupplier.setAttribute("aria-selected", "true");
+        tabPelanggan.setAttribute("aria-selected", "false");
+    });
+}
 
 
 function initThemeToggle() {
@@ -525,6 +555,18 @@ function renderProducts() {
                     product.stok
                     <= product.stok_minimum;
 
+                const expiryDate = product.tanggal_kadaluarsa
+                    ? new Date(`${product.tanggal_kadaluarsa}T00:00:00Z`)
+                    : null;
+                const today = new Date();
+                const todayUtc = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+                const daysUntilExpiry = expiryDate && !Number.isNaN(expiryDate.getTime())
+                    ? Math.floor((expiryDate.getTime() - todayUtc) / 86400000)
+                    : null;
+                const expiryBadge = daysUntilExpiry !== null && daysUntilExpiry < 30
+                    ? `<span class="stock-danger">Mendekati Kadaluarsa</span>`
+                    : "";
+
 
                 return `
                     <tr>
@@ -574,6 +616,7 @@ function renderProducts() {
 
                         <td>
 
+                            ${expiryBadge}
                             ${
                                 low
                                 ?
@@ -678,7 +721,12 @@ async function saveProduct(event) {
         satuan:
             document.getElementById(
                 "satuan-produk"
-            ).value
+            ).value,
+
+        tanggal_kadaluarsa:
+            document.getElementById(
+                "tanggal-kadaluarsa"
+            ).value || null
 
     };
 
@@ -834,6 +882,11 @@ window.editProduct =
             "satuan-produk"
         ).value =
             product.satuan;
+
+        document.getElementById(
+            "tanggal-kadaluarsa"
+        ).value =
+            product.tanggal_kadaluarsa || "";
 
 
         document.getElementById(
@@ -1125,7 +1178,6 @@ function renderSupplierOptions() {
     `;
 
 }
-
 
 async function saveSupplier(event) {
 
@@ -2300,8 +2352,49 @@ async function deleteTransaksi(transactionId) {
         return;
     }
 
+    const { data: supplierReturns, error: supplierReturnsError } = await dbClient
+        .from("retur_supplier")
+        .select("*")
+        .eq("transaksi_id", transactionId);
+
+    if (supplierReturnsError) {
+        showToast(`Gagal memuat retur supplier terkait: ${supplierReturnsError.message}`);
+        return;
+    }
+
+    const supplierReturnIds = (supplierReturns || []).map(retur => retur.retur_supplier_id);
+    let supplierReturnDetails = [];
+    if (supplierReturnIds.length > 0) {
+        const { data, error: supplierReturnDetailsError } = await dbClient
+            .from("detail_retur_supplier")
+            .select("*")
+            .in("retur_supplier_id", supplierReturnIds);
+
+        if (supplierReturnDetailsError) {
+            showToast(`Gagal memuat rincian retur supplier: ${supplierReturnDetailsError.message}`);
+            return;
+        }
+        supplierReturnDetails = data || [];
+    }
+
+    if (supplierReturnIds.length > 0 && transaction.tipe_transaksi !== "MASUK") {
+        showToast("Retur supplier hanya boleh terkait transaksi masuk. Periksa data transaksi.");
+        return;
+    }
+
+    const transactionForStockUpdate = {
+        ...transaction,
+        detail_transaksi: [
+            ...(transaction.detail_transaksi || []),
+            ...supplierReturnDetails.map(detail => ({
+                produk_id: detail.produk_id,
+                jumlah: -Number(detail.jumlah)
+            }))
+        ]
+    };
+
     const { changes, error: stockPlanError } = await calculateTransactionStockChanges(
-        transaction,
+        transactionForStockUpdate,
         null,
         []
     );
@@ -2318,6 +2411,52 @@ async function deleteTransaksi(transactionId) {
         return;
     }
 
+    let supplierDetailsDeleted = false;
+    let supplierHeadersDeleted = false;
+
+    if (supplierReturnIds.length > 0 && supplierReturnDetails.length > 0) {
+        const { error: deleteSupplierDetailsError } = await dbClient
+            .from("detail_retur_supplier")
+            .delete()
+            .in("retur_supplier_id", supplierReturnIds);
+
+        if (deleteSupplierDetailsError) {
+            const stocksRestored = await restoreProductStocks(applied);
+            showToast(
+                `Gagal menghapus rincian retur supplier: ${deleteSupplierDetailsError.message}` +
+                (stocksRestored ? "" : " Stok perlu diperiksa karena pemulihan gagal.")
+            );
+            return;
+        }
+        supplierDetailsDeleted = true;
+    }
+
+    if (supplierReturnIds.length > 0) {
+        const { error: deleteSupplierHeadersError } = await dbClient
+            .from("retur_supplier")
+            .delete()
+            .eq("transaksi_id", transactionId);
+
+        if (deleteSupplierHeadersError) {
+            const restoreErrors = [];
+            if (supplierDetailsDeleted) {
+                const { error: restoreDetailsError } = await dbClient
+                    .from("detail_retur_supplier")
+                    .insert(supplierReturnDetails);
+                if (restoreDetailsError) restoreErrors.push(restoreDetailsError.message);
+            }
+            if (!await restoreProductStocks(applied)) {
+                restoreErrors.push("Stok produk gagal dipulihkan.");
+            }
+            showToast(
+                `Gagal menghapus retur supplier: ${deleteSupplierHeadersError.message}` +
+                (restoreErrors.length ? ` Pemulihan gagal: ${restoreErrors.join("; ")}` : "")
+            );
+            return;
+        }
+        supplierHeadersDeleted = true;
+    }
+
     const { data: deletedTransaction, error: deleteError } = await dbClient
         .from("transaksi")
         .delete()
@@ -2326,8 +2465,26 @@ async function deleteTransaksi(transactionId) {
         .maybeSingle();
 
     if (deleteError || !deletedTransaction) {
-        await restoreProductStocks(applied);
-        showToast(deleteError?.message || "Transaksi tidak dapat dihapus.");
+        const restoreErrors = [];
+        if (supplierHeadersDeleted) {
+            const { error: restoreHeadersError } = await dbClient
+                .from("retur_supplier")
+                .insert(supplierReturns);
+            if (restoreHeadersError) restoreErrors.push(restoreHeadersError.message);
+        }
+        if (supplierDetailsDeleted) {
+            const { error: restoreDetailsError } = await dbClient
+                .from("detail_retur_supplier")
+                .insert(supplierReturnDetails);
+            if (restoreDetailsError) restoreErrors.push(restoreDetailsError.message);
+        }
+        if (!await restoreProductStocks(applied)) {
+            restoreErrors.push("Stok produk gagal dipulihkan.");
+        }
+        showToast(
+            (deleteError?.message || "Transaksi tidak dapat dihapus.") +
+            (restoreErrors.length ? ` Pemulihan gagal: ${restoreErrors.join("; ")}` : "")
+        );
         return;
     }
 
@@ -2335,6 +2492,7 @@ async function deleteTransaksi(transactionId) {
     await loadTransactions();
     await loadDashboard();
     await loadReport();
+    await loadRiwayatReturSupplier();
     showToast(`Transaksi ${transaction.nomor_transaksi} berhasil dihapus`);
 
 }
@@ -2715,7 +2873,7 @@ async function loadDashboard() {
         .from("produk")
 
         .select(
-            "produk_id, stok, harga_beli, stok_minimum, kode_produk, nama_produk"
+            "produk_id, stok, harga_beli, stok_minimum, kode_produk, nama_produk, tanggal_kadaluarsa"
         );
 
 
@@ -2828,9 +2986,62 @@ async function loadDashboard() {
         productsDashboard
     );
 
+    renderExpiredProducts(productsDashboard);
+
 
     loadRecentTransactions();
 
+}
+
+function renderExpiredProducts(productList = products) {
+    const container = document.getElementById("expired-list");
+    if (!container) return;
+
+    const today = new Date();
+    const todayUtc = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+    const expiringProducts = productList
+        .filter(product => product.tanggal_kadaluarsa)
+        .map(product => {
+            const dateValue = String(product.tanggal_kadaluarsa).slice(0, 10);
+            const expiryDate = new Date(`${dateValue}T00:00:00Z`);
+            if (Number.isNaN(expiryDate.getTime())) return null;
+
+            return {
+                product,
+                expiryDate,
+                daysUntilExpiry: Math.floor((expiryDate.getTime() - todayUtc) / 86400000)
+            };
+        })
+        .filter(item => item && item.daysUntilExpiry <= 60)
+        .sort((a, b) => a.expiryDate.getTime() - b.expiryDate.getTime());
+
+    if (expiringProducts.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                Tidak ada produk yang mendekati kadaluarsa.
+            </div>
+        `;
+        return;
+    }
+
+    container.innerHTML = expiringProducts.map(({ product, expiryDate, daysUntilExpiry }) => {
+        const status = daysUntilExpiry < 0
+            ? `Kadaluarsa ${Math.abs(daysUntilExpiry)} hari lalu`
+            : daysUntilExpiry === 0
+                ? "Kadaluarsa hari ini"
+                : `Sisa ${daysUntilExpiry} hari`;
+
+        return `
+            <div class="low-stock-item">
+                <div>
+                    <div class="product-name">${escapeHTML(product.nama_produk || "Produk tanpa nama")}</div>
+                    <div class="product-code">${escapeHTML(product.kode_produk || "-")}</div>
+                    <div class="product-code">Tanggal: ${escapeHTML(formatDate(expiryDate.toISOString().slice(0, 10)))}</div>
+                </div>
+                <span class="stock-danger">${status}</span>
+            </div>
+        `;
+    }).join("");
 }
 
 
@@ -3835,12 +4046,425 @@ function escapeHTML(value) {
 let kriteriaRetur = [];
 let returContext = null;
 let returTransaksiTertuju = "";
+let returSupplierTransactions = [];
+let returSupplierContext = null;
 
 function initReturEvents() {
     document.getElementById("retur-pilih-transaksi")?.addEventListener("change", handleReturTransaksiChange);
     document.getElementById("retur-kriteria")?.addEventListener("change", handleKriteriaChange);
     document.getElementById("btn-simpan-retur")?.addEventListener("click", prosesSimpanRetur);
+    document.getElementById("retur-supplier-form")?.addEventListener("submit", simpanReturSupplier);
+    document.getElementById("retur-supplier-transaksi")?.addEventListener("change", handleReturSupplierTransactionChange);
+    document.getElementById("retur-supplier-items")?.addEventListener("input", event => {
+        if (event.target.classList.contains("retur-supplier-quantity")) {
+            updateReturSupplierTotal();
+        }
+    });
+    loadReturSupplierTransactions();
     loadReturData();
+}
+
+function transactionAgeInDays(transactionDate) {
+    const date = new Date(`${transactionDate}T00:00:00Z`);
+    if (Number.isNaN(date.getTime())) return null;
+
+    const today = new Date();
+    const todayUtc = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+    return Math.floor((todayUtc - date.getTime()) / 86400000);
+}
+
+async function loadReturSupplierTransactions() {
+    const select = document.getElementById("retur-supplier-transaksi");
+    if (!select) return;
+
+    const selectedId = select.value;
+    const { data, error } = await dbClient
+        .from("transaksi")
+        .select("transaksi_id, nomor_transaksi, tanggal, supplier(nama_supplier)")
+        .eq("tipe_transaksi", "MASUK")
+        .order("tanggal", { ascending: false });
+
+    if (error) {
+        console.error("Gagal memuat transaksi masuk untuk retur supplier:", error);
+        showToast(`Gagal memuat nota transaksi masuk: ${error.message}`);
+        return;
+    }
+
+    returSupplierTransactions = (data || []).filter(transaction => {
+        const ageInDays = transactionAgeInDays(transaction.tanggal);
+        return ageInDays !== null && ageInDays >= 0 && ageInDays <= 2;
+    });
+
+    select.innerHTML = `<option value="">Pilih Transaksi Masuk</option>` + returSupplierTransactions
+        .map(transaction => {
+            const supplier = Array.isArray(transaction.supplier)
+                ? transaction.supplier[0]
+                : transaction.supplier;
+            const supplierName = supplier?.nama_supplier ? ` - ${supplier.nama_supplier}` : "";
+            return `<option value="${transaction.transaksi_id}">${escapeHTML(transaction.nomor_transaksi)}${escapeHTML(supplierName)} - ${formatDate(transaction.tanggal)}</option>`;
+        })
+        .join("");
+
+    if (returSupplierTransactions.some(transaction => String(transaction.transaksi_id) === selectedId)) {
+        select.value = selectedId;
+        await handleReturSupplierTransactionChange();
+    } else {
+        select.value = "";
+        document.getElementById("retur-supplier-items").innerHTML = "";
+        returSupplierContext = null;
+        updateReturSupplierTotal();
+    }
+}
+
+function getReturSupplierSelectedItems() {
+    return [...document.querySelectorAll("#retur-supplier-items .retur-supplier-quantity")]
+        .map(input => {
+            const productItem = returSupplierContext?.items.find(
+                item => item.detail_id === Number(input.dataset.detailId)
+            );
+            const inputPrice = Number(input.dataset.harga);
+            const harga = Number.isFinite(inputPrice)
+                ? inputPrice
+                : Number(productItem?.harga) || 0;
+
+            return {
+                detail_id: Number(input.dataset.detailId),
+                produk_id: Number(input.dataset.produkId),
+                jumlah: Number(input.value) || 0,
+                harga: Math.max(0, harga)
+            };
+        })
+        .filter(item => item.jumlah > 0);
+}
+
+function updateReturSupplierTotal() {
+    const total = getReturSupplierSelectedItems()
+        .reduce((sum, item) => sum + item.jumlah * item.harga, 0);
+    const totalElement = document.getElementById("retur-supplier-total");
+    if (totalElement) totalElement.textContent = rupiah(total);
+}
+
+async function handleReturSupplierTransactionChange() {
+    const select = document.getElementById("retur-supplier-transaksi");
+    const container = document.getElementById("retur-supplier-items");
+    const transaksiId = Number(select.value);
+    container.innerHTML = "";
+    returSupplierContext = null;
+    updateReturSupplierTotal();
+
+    if (!transaksiId) return;
+
+    const transaction = returSupplierTransactions.find(
+        item => Number(item.transaksi_id) === transaksiId
+    );
+    if (!transaction) {
+        showToast("Nota transaksi masuk tidak tersedia untuk retur.");
+        return;
+    }
+
+    const { data: details, error: detailsError } = await dbClient
+        .from("detail_transaksi")
+        .select("detail_id, produk_id, jumlah, harga, produk(nama_produk, kode_produk)")
+        .eq("transaksi_id", transaksiId);
+
+    if (detailsError) {
+        console.error("Gagal memuat detail nota untuk retur supplier:", detailsError);
+        showToast(`Gagal memuat produk dari nota: ${detailsError.message}`);
+        return;
+    }
+
+    const { data: previousReturns, error: headersError } = await dbClient
+        .from("retur_supplier")
+        .select("retur_supplier_id")
+        .eq("transaksi_id", transaksiId);
+
+    if (headersError) {
+        console.error("Gagal memeriksa retur supplier sebelumnya:", headersError);
+        showToast(`Gagal memeriksa retur sebelumnya: ${headersError.message}`);
+        return;
+    }
+
+    const returnedByProduct = {};
+    const previousReturnIds = (previousReturns || []).map(item => item.retur_supplier_id);
+    if (previousReturnIds.length > 0) {
+        const { data: previousDetails, error: previousDetailsError } = await dbClient
+            .from("detail_retur_supplier")
+            .select("produk_id, jumlah")
+            .in("retur_supplier_id", previousReturnIds);
+
+        if (previousDetailsError) {
+            console.error("Gagal memeriksa rincian retur supplier sebelumnya:", previousDetailsError);
+            showToast(`Gagal memeriksa rincian retur sebelumnya: ${previousDetailsError.message}`);
+            return;
+        }
+
+        (previousDetails || []).forEach(item => {
+            returnedByProduct[item.produk_id] =
+                (returnedByProduct[item.produk_id] || 0) + Number(item.jumlah);
+        });
+    }
+
+    const remainingPreviousReturns = { ...returnedByProduct };
+    const items = (details || []).map(detail => {
+        const product = Array.isArray(detail.produk) ? detail.produk[0] : detail.produk;
+        const produkId = Number(detail.produk_id);
+        const quantity = Number(detail.jumlah);
+        const previouslyReturned = Math.min(
+            quantity,
+            remainingPreviousReturns[produkId] || 0
+        );
+        remainingPreviousReturns[produkId] = Math.max(
+            0,
+            (remainingPreviousReturns[produkId] || 0) - previouslyReturned
+        );
+
+        return {
+            detail_id: Number(detail.detail_id),
+            produk_id: produkId,
+            nama_produk: product?.nama_produk || "Produk tidak diketahui",
+            kode_produk: product?.kode_produk || "",
+            jumlah_asli: quantity,
+            sudah_diretur: previouslyReturned,
+            harga: Number(detail.harga) || 0
+        };
+    });
+
+    returSupplierContext = { transaction, items };
+    const availableItems = items.filter(item => item.jumlah_asli > item.sudah_diretur);
+    if (availableItems.length === 0) {
+        container.innerHTML = `<div class="empty-state">Semua produk pada nota ini sudah diretur.</div>`;
+        return;
+    }
+
+    container.innerHTML = `
+        <div class="builder-title"><h4>Produk dari Nota</h4></div>
+        ${availableItems.map(item => {
+            const remaining = item.jumlah_asli - item.sudah_diretur;
+            return `
+                <div class="transaction-item">
+                    <div>
+                        <label>Produk</label>
+                        <input type="text" readonly value="${escapeHTML(item.nama_produk)}${item.kode_produk ? ` (${escapeHTML(item.kode_produk)})` : ""}">
+                        <small>Jumlah beli asli: ${item.jumlah_asli}; harga beli: ${rupiah(item.harga)}; sisa dapat diretur: ${remaining}</small>
+                    </div>
+                    <div>
+                        <label for="retur-supplier-jumlah-${item.detail_id}">Jumlah retur</label>
+                        <input type="number" id="retur-supplier-jumlah-${item.detail_id}" class="retur-supplier-quantity" min="0" max="${remaining}" step="1" value="0" data-detail-id="${item.detail_id}" data-produk-id="${item.produk_id}" data-harga="${item.harga}">
+                    </div>
+                </div>
+            `;
+        }).join("")}
+    `;
+
+    updateReturSupplierTotal();
+}
+
+async function simpanReturSupplier(event) {
+    event.preventDefault();
+
+    const transaksiId = Number(document.getElementById("retur-supplier-transaksi").value);
+    const keterangan = document.getElementById("retur-supplier-alasan").value.trim();
+    const submitButton = document.getElementById("btn-simpan-retur-supplier");
+    const ageInDays = returSupplierContext
+        ? transactionAgeInDays(returSupplierContext.transaction.tanggal)
+        : null;
+
+    if (!transaksiId || !returSupplierContext ||
+        Number(returSupplierContext.transaction.transaksi_id) !== transaksiId) {
+        showToast("Pilih nota transaksi masuk terlebih dahulu.");
+        return;
+    }
+    if (ageInDays === null || ageInDays < 0 || ageInDays > 2) {
+        showToast("Retur ke supplier hanya dapat diproses maksimal 2 hari dari tanggal pembelian.");
+        return;
+    }
+
+    const items = getReturSupplierSelectedItems();
+    const grandTotal = items.reduce((sum, item) => sum + item.jumlah * item.harga, 0);
+
+    if (items.length === 0) {
+        showToast("Masukkan jumlah retur untuk minimal satu produk.");
+        return;
+    }
+    if (items.some(item => !Number.isInteger(item.jumlah) || item.jumlah <= 0)) {
+        showToast("Jumlah retur harus berupa bilangan bulat lebih besar dari nol.");
+        return;
+    }
+
+    submitButton.disabled = true;
+    submitButton.textContent = "Memproses...";
+    const stockChanges = [];
+    let returSupplierId = null;
+
+    try {
+        const { data: currentTransaction, error: transactionError } = await dbClient
+            .from("transaksi")
+            .select("tipe_transaksi, tanggal")
+            .eq("transaksi_id", transaksiId)
+            .single();
+
+        if (transactionError) throw transactionError;
+        const currentAgeInDays = transactionAgeInDays(currentTransaction.tanggal);
+        if (currentTransaction.tipe_transaksi !== "MASUK" ||
+            currentAgeInDays === null || currentAgeInDays < 0 || currentAgeInDays > 2) {
+            throw new Error("Nota bukan transaksi masuk yang masih memenuhi batas retur 2 hari.");
+        }
+
+        const { data: currentReturnHeaders, error: currentHeadersError } = await dbClient
+            .from("retur_supplier")
+            .select("retur_supplier_id")
+            .eq("transaksi_id", transaksiId);
+
+        if (currentHeadersError) throw currentHeadersError;
+        const currentReturnIds = (currentReturnHeaders || []).map(item => item.retur_supplier_id);
+        const returnedByProduct = {};
+        if (currentReturnIds.length > 0) {
+            const { data: currentReturnDetails, error: currentDetailsError } = await dbClient
+                .from("detail_retur_supplier")
+                .select("produk_id, jumlah")
+                .in("retur_supplier_id", currentReturnIds);
+
+            if (currentDetailsError) throw currentDetailsError;
+            (currentReturnDetails || []).forEach(item => {
+                returnedByProduct[item.produk_id] =
+                    (returnedByProduct[item.produk_id] || 0) + Number(item.jumlah);
+            });
+        }
+
+        const originalQuantityByProduct = {};
+        returSupplierContext.items.forEach(sourceItem => {
+            originalQuantityByProduct[sourceItem.produk_id] =
+                (originalQuantityByProduct[sourceItem.produk_id] || 0) + sourceItem.jumlah_asli;
+        });
+        const selectedQuantityByProduct = {};
+        items.forEach(item => {
+            selectedQuantityByProduct[item.produk_id] =
+                (selectedQuantityByProduct[item.produk_id] || 0) + item.jumlah;
+        });
+
+        for (const [produkId, jumlahDiminta] of Object.entries(selectedQuantityByProduct)) {
+            const remaining =
+                (originalQuantityByProduct[produkId] || 0) - (returnedByProduct[produkId] || 0);
+            if (jumlahDiminta > remaining) {
+                throw new Error("Jumlah retur melebihi sisa jumlah pada nota.");
+            }
+        }
+
+        for (const item of items) {
+            const { data: product, error: productError } = await dbClient
+                .from("produk")
+                .select("stok")
+                .eq("produk_id", item.produk_id)
+                .single();
+
+            if (productError) throw productError;
+            const stokLama = Number(product.stok);
+            if (item.jumlah > stokLama) {
+                throw new Error(`Stok ${returSupplierContext.items.find(
+                    productItem => productItem.produk_id === item.produk_id
+                )?.nama_produk || "produk"} tidak mencukupi.`);
+            }
+
+            const stokBaru = stokLama - item.jumlah;
+            const { data: updatedProduct, error: updateError } = await dbClient
+                .from("produk")
+                .update({ stok: stokBaru })
+                .eq("produk_id", item.produk_id)
+                .eq("stok", product.stok)
+                .select("produk_id")
+                .maybeSingle();
+
+            if (updateError) throw updateError;
+            if (!updatedProduct) {
+                throw new Error("Stok berubah saat retur diproses. Muat ulang data dan coba lagi.");
+            }
+            stockChanges.push({ produk_id: item.produk_id, stok_lama: stokLama, stok_baru: stokBaru });
+        }
+
+        const { data: header, error: headerError } = await dbClient
+            .from("retur_supplier")
+            .insert({
+                transaksi_id: transaksiId,
+                keterangan: keterangan || null,
+                total_retur: grandTotal
+            })
+            .select("retur_supplier_id")
+            .single();
+
+        if (headerError) throw headerError;
+        returSupplierId = header.retur_supplier_id;
+
+        const detailRows = items.map(item => ({
+            retur_supplier_id: returSupplierId,
+            produk_id: item.produk_id,
+            jumlah: Number(item.jumlah),
+            harga: Number(item.harga)
+        }));
+        const { error: detailsError } = await dbClient
+            .from("detail_retur_supplier")
+            .insert(detailRows);
+
+        if (detailsError) throw detailsError;
+
+        document.getElementById("retur-supplier-form").reset();
+        document.getElementById("retur-supplier-items").innerHTML = "";
+        returSupplierContext = null;
+        updateReturSupplierTotal();
+        await Promise.all([
+            loadProducts(),
+            loadDashboard(),
+            loadTransactions(),
+            loadReturData(),
+            loadRiwayatReturSupplier(),
+            loadReturSupplierTransactions()
+        ]);
+        showToast("Retur ke supplier berhasil disimpan.");
+    } catch (error) {
+        console.error("Gagal menyimpan retur supplier:", error);
+        const rollbackErrors = [];
+
+        if (returSupplierId !== null) {
+            try {
+                const { error: deleteDetailsError } = await dbClient
+                    .from("detail_retur_supplier")
+                    .delete()
+                    .eq("retur_supplier_id", returSupplierId);
+                if (deleteDetailsError) rollbackErrors.push(deleteDetailsError.message);
+
+                const { error: deleteHeaderError } = await dbClient
+                    .from("retur_supplier")
+                    .delete()
+                    .eq("retur_supplier_id", returSupplierId);
+                if (deleteHeaderError) rollbackErrors.push(deleteHeaderError.message);
+            } catch (cleanupError) {
+                rollbackErrors.push(cleanupError.message || "Gagal menghapus data retur.");
+            }
+        }
+
+        for (const change of stockChanges.reverse()) {
+            try {
+                const { data: restoredProduct, error: restoreError } = await dbClient
+                    .from("produk")
+                    .update({ stok: change.stok_lama })
+                    .eq("produk_id", change.produk_id)
+                    .eq("stok", change.stok_baru)
+                    .select("produk_id")
+                    .maybeSingle();
+                if (restoreError) rollbackErrors.push(restoreError.message);
+                else if (!restoredProduct) rollbackErrors.push(`Stok produk ${change.produk_id} berubah sehingga tidak dapat dipulihkan otomatis.`);
+            } catch (restoreError) {
+                rollbackErrors.push(restoreError.message || "Gagal memulihkan stok.");
+            }
+        }
+
+        const rollbackMessage = rollbackErrors.length
+            ? ` Pemulihan data perlu diperiksa: ${rollbackErrors.join("; ")}`
+            : "";
+        showToast(`Gagal menyimpan retur supplier: ${error.message || "Terjadi kesalahan."}${rollbackMessage}`);
+    } finally {
+        submitButton.disabled = false;
+        submitButton.textContent = "Simpan Retur Supplier";
+    }
 }
 
 async function fetchKriteriaRetur(tipeRetur = null) {
@@ -3876,10 +4500,11 @@ function handleKriteriaChange() {
 async function loadReturForm() {
     const select = document.getElementById("retur-pilih-transaksi");
     const transaksiId = returTransaksiTertuju || select.value;
+    await loadReturSupplierTransactions();
     const { data, error } = await dbClient
         .from("transaksi")
-        .select("*, supplier(nama_supplier)")
-        .in("tipe_transaksi", ["MASUK", "KELUAR"])
+        .select("transaksi_id, nomor_transaksi, tanggal, nama_pelanggan")
+        .eq("tipe_transaksi", "KELUAR")
         .order("tanggal", { ascending: false });
 
     if (error) {
@@ -3889,7 +4514,7 @@ async function loadReturForm() {
     }
 
     select.innerHTML = `<option value="">Pilih transaksi asal</option>` + (data || [])
-        .map(trx => `<option value="${trx.transaksi_id}">${escapeHTML(trx.nomor_transaksi)} - ${escapeHTML(trx.tipe_transaksi === "KELUAR" ? (trx.nama_pelanggan || "Pelanggan Umum") : (trx.supplier?.nama_supplier || "Supplier"))} - ${formatDate(trx.tanggal)}</option>`)
+        .map(trx => `<option value="${trx.transaksi_id}">${escapeHTML(trx.nomor_transaksi)} - ${escapeHTML(trx.nama_pelanggan || "Pelanggan Umum")} - ${formatDate(trx.tanggal)}</option>`)
         .join("");
     await fetchKriteriaRetur();
 
@@ -4054,12 +4679,9 @@ async function prosesSimpanRetur() {
         return;
     }
 
-    const tanggalTransaksi = new Date(`${returContext.transaksi.tanggal}T00:00:00`);
-    const hariIni = new Date();
-    hariIni.setHours(0, 0, 0, 0);
-    const bedaHari = Math.floor((hariIni - tanggalTransaksi) / 86400000);
-    if (Number.isNaN(tanggalTransaksi.getTime()) || bedaHari < 0 || bedaHari > 3) {
-        showToast("Gagal: Retur maksimal 3 hari.");
+    const bedaHari = transactionAgeInDays(returContext.transaksi.tanggal);
+    if (bedaHari === null || bedaHari < 0 || bedaHari > 1) {
+        showToast("Gagal: Retur pelanggan maksimal 1 hari dari tanggal transaksi.");
         return;
     }
 
@@ -4134,6 +4756,78 @@ async function loadReturData() {
             <td><button type="button" class="action-btn delete-btn" onclick="hapusRetur(${Number(r.retur_id)})">🗑️</button></td>
         </tr>
     `).join("");
+}
+
+async function loadRiwayatReturSupplier() {
+    const { data, error } = await dbClient
+        .from("retur_supplier")
+        .select("*, transaksi(nomor_transaksi, tanggal, supplier(nama_supplier)), detail_retur_supplier(produk(nama_produk), jumlah)")
+        .order("tanggal", { ascending: false });
+
+    if (error) {
+        console.error("Gagal memuat riwayat retur supplier:", error);
+        showToast(`Gagal memuat riwayat retur supplier: ${error.message}`);
+        return;
+    }
+
+    const tbody = document.getElementById("retur-supplier-table");
+    const rows = [];
+
+    (data || []).forEach(retur => {
+        const transaksi = Array.isArray(retur.transaksi)
+            ? retur.transaksi[0]
+            : retur.transaksi;
+        const supplier = Array.isArray(transaksi?.supplier)
+            ? transaksi.supplier[0]
+            : transaksi?.supplier;
+        const detailItems = retur.detail_retur_supplier || [];
+
+        if (detailItems.length === 0) {
+            rows.push({
+                retur,
+                transaksi,
+                supplier,
+                detail: null,
+                showTotal: true
+            });
+            return;
+        }
+
+        detailItems.forEach((detail, detailIndex) => {
+            rows.push({
+                retur,
+                transaksi,
+                supplier,
+                detail,
+                showTotal: detailIndex === 0
+            });
+        });
+    });
+
+    if (rows.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="8"><div class="empty-state">Belum ada riwayat retur ke supplier.</div></td></tr>`;
+        return;
+    }
+
+    tbody.innerHTML = rows.map((row, index) => {
+        const produk = Array.isArray(row.detail?.produk)
+            ? row.detail.produk[0]
+            : row.detail?.produk;
+        const tanggal = row.retur.tanggal || row.transaksi?.tanggal;
+
+        return `
+            <tr>
+                <td>${index + 1}</td>
+                <td>${escapeHTML(formatDate(String(tanggal || "").slice(0, 10)))}</td>
+                <td>${escapeHTML(row.transaksi?.nomor_transaksi || "-")}</td>
+                <td>${escapeHTML(row.supplier?.nama_supplier || "-")}</td>
+                <td>${escapeHTML(produk?.nama_produk || "-")}</td>
+                <td>${row.detail ? Number(row.detail.jumlah) || 0 : "-"}</td>
+                <td>${row.showTotal ? rupiah(Number(row.retur.total_retur) || 0) : ""}</td>
+                <td>${escapeHTML(row.retur.keterangan || "-")}</td>
+            </tr>
+        `;
+    }).join("");
 }
 
 window.hapusRetur = async function(returId) {
